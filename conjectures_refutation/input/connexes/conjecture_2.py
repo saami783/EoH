@@ -1,6 +1,6 @@
 def conjecture_2(G):
     import networkx as nx
-    from conjectures_refutation.helpers import invariants as inv
+    from helpers import invariants as inv
 
     if not inv.is_connected(G):
         return 10.0 + inv.number_of_components(G)

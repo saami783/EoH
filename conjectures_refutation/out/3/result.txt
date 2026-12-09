@@ -1,0 +1,23 @@
+=== RESULTS ===
+===========================
+
+Has counterexample: True
+Counterexample g6: IM?HOA@@O
+Size of counter example: 10
+Min order: 5
+Max order: 8
+Total mutations: 6059
+Total mutations of counterexample: 5
+Score: -0.009590850480291346
+Total graphs generated: 308
+Time: 1303.0757829580107
+Total api requests: 105
+Seed: 42
+Subclass: connected
+Cpus: 14
+Score function path: in/connexes/conjecture_1
+Score function name: conjecture_1
+Approx: False
+Time limit: 60.0
+X value: N/A
+Y value: N/A

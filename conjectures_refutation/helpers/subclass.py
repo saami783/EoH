@@ -5,7 +5,7 @@ def build_tree_graph(order: int) -> nx.Graph:
 
 def build_connected_graph(order: int) -> nx.Graph:
     print(f"[DEBUG] génération d'un graphe connecté à {order} sommets...")
-    if order <= 3:
+    if order < 3:
         raise ValueError(f"L'ordre du graphe doit être supérieur ou égal à 3 pour la génération d'un graphe connexe.")
     return nx.cycle_graph(order)
 

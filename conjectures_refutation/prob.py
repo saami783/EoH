@@ -1,5 +1,8 @@
+import signal
 import sys
 import os
+import math
+import traceback
 import importlib
 import importlib.util
 from typing import Any
@@ -14,7 +17,8 @@ from helpers.database import check_if_counterexample_exists, insert_counterexamp
 from helpers.results import build_result
 import helpers.invariants as invariants_method
 from helpers.graph_generation import build_beam
-from helpers.increment_counters import increment_counter_mutations
+from helpers.increment_counters import add_counters
+
 
 class ConjectureRefutation(BaseProblem):
     """
@@ -99,11 +103,12 @@ def priority_score(
         "Avoid utilizing random components so the ranking remains self-consistent. "
         "The goal is to minimise the best conjecture_score f(G) reached during the beam search "
         "and drive it below zero."
+        "Do NOT remove any arguments from the priority_score function signature."
     )
 
-    def __init__(self, min_order:int, max_order:int, beam_width:int, max_steps:int, timeout:int,
-                 cpu:int, conjecture_score_function_path:str, score_function_name: str, used_counterexamples_db: bool,
-                 subclass: str|None):
+    def __init__(self, min_order: int, max_order: int, beam_width: int, max_steps: int, timeout: int,
+                 cpu: int, conjecture_score_function_path: str, score_function_name: str, used_counterexamples_db: bool,
+                 subclass: str | None):
         super().__init__(timeout=timeout, n_processes=cpu)
         self.min_order = min_order
         self.max_order = max_order
@@ -116,10 +121,8 @@ def priority_score(
         self._loaded_conjecture_fn = None
         self._load_conjecture_function()
 
-
     def _load_conjecture_function(self):
         """Dynamically load the user's score function."""
-
         actual_path = os.path.abspath(self.score_function_path)
         module_dir = os.path.dirname(actual_path)
         module_name = os.path.basename(actual_path)
@@ -131,9 +134,7 @@ def priority_score(
             sys.path.insert(0, module_dir)
 
         custom_module = importlib.import_module(module_name)
-
         return getattr(custom_module, self.score_function_name)
-
 
     def _compute_invariants(self, G: nx.Graph) -> dict[str, int | Any]:
         return {
@@ -164,120 +165,135 @@ def priority_score(
             "is_diamond_free": invariants_method.is_diamond_free(G)
         }
 
+    def _check_graph_structure(self, G: nx.Graph, subclass: str | None) -> bool:
+        n = G.number_of_nodes()
+        if not (self.min_order <= n <= self.max_order):
+            return False
+
+        if subclass is None:
+            return True
+
+        if subclass == "connected":
+            return invariants_method.is_connected(G)
+        if subclass == "tree":
+            return invariants_method.is_tree(G)
+        if subclass == "bipartite":
+            return invariants_method.is_bipartite(G)
+        if subclass == "planar":
+            return invariants_method.is_planar(G)
+        if subclass == "claw_free":
+            return invariants_method.is_claw_free(G)
+
+        return True
 
     def calculate_conjecture_score(self, G: nx.Graph) -> float:
         if self._loaded_conjecture_fn is None:
             self._loaded_conjecture_fn = self._load_conjecture_function()
         return float(self._loaded_conjecture_fn(G))
 
-
-    def generate_mutations(self, G: nx.Graph) -> list[nx.Graph]:
-        """Generates the x possible mutations for a given graph."""
-        mutants = []
-
-        for mutation_func in mutations.MUTATION_REGISTRY.values():
-            try:
-                mutant = mutation_func(G.copy())
-                if mutant is not None and mutant.number_of_nodes() > 0:
-                    mutants.append(mutant)
-                    increment_counter_mutations()
-            except Exception:
-                continue
-
-        return mutants
-
-
     def evaluate_program(self, program_str: str, callable_func) -> float | None:
-
         beam = build_beam(self.min_order, self.max_order, self.subclass)
-        best_score_found = float('inf')
-
-        try:
-            for step in range(self.max_steps):
-                candidates = []
-
-                for G in beam:
-                    mutants = self.generate_mutations(G)
-                    candidates.extend(mutants)
-
-                scored_candidates = []
-                for candidate in candidates:
-                    conj_score = self.calculate_conjecture_score(candidate)
-
-                    if conj_score < 0:
-                        g6_str = nx.to_graph6_bytes(candidate, header=False).decode('ascii').strip()
-                        if self.used_counterexamples_db:
-                            if check_if_counterexample_exists(g6_str):
-                                print(f"Counterexample found but discarded as it is a duplicate. Graph g6: {g6_str}")
-                                conj_score = 1e-5
-                            else:
-                                print(f'Unique counterexample found! Inserting into the database...')
-                                print(f'Counterexample graph6 string: {g6_str}')
-                                insert_counterexample(g6_str)
-                                best_score_found = conj_score
-                                print('Generating results report.')
-                                build_result(
-                                    counterexample_g6=g6_str,
-                                    size_of_counter_example=candidate.number_of_nodes(),
-                                    total_mutations_of_counterexample=step + 1,
-                                    score=best_score_found,
-                                )
-                                return best_score_found
-                        else:
-                            best_score_found = conj_score
-                            print("Counterexample found!")
-                            print('Generating results report.')
-                            build_result(
-                                counterexample_g6=g6_str,
-                                size_of_counter_example=candidate.number_of_nodes(),
-                                total_mutations_of_counterexample=step + 1,
-                                score=best_score_found,
-                            )
-                            return best_score_found
-
-                    if conj_score < best_score_found:
-                        best_score_found = conj_score
-
-                    invariants = self._compute_invariants(candidate)
-
-                    try:
-                        priority = float(callable_func(
-                            conjecture_score=conj_score,
-                            order=invariants["order"],
-                            size=invariants["size"],
-                            max_degree=invariants["max_degree"],
-                            min_degree=invariants["min_degree"],
-                            diameter=invariants["diameter"],
-                            avg_degree=invariants["avg_degree"],
-                            density=invariants["density"],
-                            radius=invariants["radius"],
-                            connectivity=invariants["connectivity"],
-                            is_connected=invariants["is_connected"],
-                            is_complete=invariants["is_complete"],
-                            is_tree=invariants["is_tree"],
-                            is_path=invariants["is_path"],
-                            is_star=invariants["is_star"],
-                            is_planar=invariants["is_planar"],
-                            is_chordal=invariants["is_chordal"],
-                            is_bipartite=invariants["is_bipartite"],
-                            is_triangle_free=invariants["is_triangle_free"],
-                            is_eulerian=invariants["is_eulerian"],
-                            is_hamiltonian=invariants["is_hamiltonian"],
-                            is_regular=invariants["is_regular"],
-                            is_claw_free=invariants["is_claw_free"],
-                            is_bull_free=invariants["is_bull_free"],
-                            is_paw_free=invariants["is_paw_free"],
-                            is_diamond_free=invariants["is_diamond_free"],
-                        ))
-                    except Exception:
-                        return None
-
-                    scored_candidates.append((priority, candidate))
-
-                scored_candidates.sort(key=lambda x: x[0], reverse=False)
-                beam = [cand for priority, cand in scored_candidates[:self.beam_width]]
-
-        except Exception as e:
+        if not beam:
             return None
 
+        local_mutations = 0
+        best_score_found = float('inf')
+        seen_g6 = set()
+
+        try:
+            # Évaluer les graphes initiaux du beam
+            for G in beam:
+                g6_str = nx.to_graph6_bytes(G, header=False).decode('ascii').strip()
+                seen_g6.add(g6_str)
+                score = self.calculate_conjecture_score(G)
+                if score < best_score_found:
+                    best_score_found = score
+
+            for step in range(self.max_steps):
+                scored_candidates = []
+
+                for G in beam:
+                    for mutation_func in mutations.MUTATION_REGISTRY.values():
+                        try:
+                            mutant = mutation_func(G.copy())
+                            if mutant is None or mutant.number_of_nodes() == 0:
+                                continue
+                            if not self._check_graph_structure(mutant, self.subclass):
+                                continue
+
+                            mutant_g6 = nx.to_graph6_bytes(mutant, header=False).decode('ascii').strip()
+                            if mutant_g6 in seen_g6:
+                                continue
+                            seen_g6.add(mutant_g6)
+                            local_mutations += 1
+
+                            # 1. Calculer le VRAI score de la conjecture sur le mutant
+                            mutant_conj_score = self.calculate_conjecture_score(mutant)
+
+                            if mutant_conj_score < 0:
+                                if self.used_counterexamples_db and check_if_counterexample_exists(mutant_g6):
+                                    mutant_conj_score = 1e-5
+                                else:
+                                    if self.used_counterexamples_db:
+                                        insert_counterexample(mutant_g6)
+                                    add_counters(0, local_mutations)
+                                    build_result(
+                                        counterexample_g6=mutant_g6,
+                                        size_of_counter_example=mutant.number_of_nodes(),
+                                        total_mutations_of_counterexample=local_mutations,
+                                        score=mutant_conj_score,
+                                    )
+                                    return mutant_conj_score
+
+                            if mutant_conj_score < best_score_found:
+                                best_score_found = mutant_conj_score
+
+                            # 2. Calculer les invariants et la priorité du mutant
+                            invariants = self._compute_invariants(mutant)
+                            priority = float(callable_func(
+                                conjecture_score=mutant_conj_score,
+                                order=invariants["order"],
+                                size=invariants["size"],
+                                max_degree=invariants["max_degree"],
+                                min_degree=invariants["min_degree"],
+                                avg_degree=invariants["avg_degree"],
+                                diameter=invariants["diameter"],
+                                density=invariants["density"],
+                                radius=invariants["radius"],
+                                connectivity=invariants["connectivity"],
+                                is_connected=invariants["is_connected"],
+                                is_complete=invariants["is_complete"],
+                                is_tree=invariants["is_tree"],
+                                is_path=invariants["is_path"],
+                                is_star=invariants["is_star"],
+                                is_planar=invariants["is_planar"],
+                                is_chordal=invariants["is_chordal"],
+                                is_bipartite=invariants["is_bipartite"],
+                                is_triangle_free=invariants["is_triangle_free"],
+                                is_eulerian=invariants["is_eulerian"],
+                                is_hamiltonian=invariants["is_hamiltonian"],
+                                is_regular=invariants["is_regular"],
+                                is_claw_free=invariants["is_claw_free"],
+                                is_bull_free=invariants["is_bull_free"],
+                                is_paw_free=invariants["is_paw_free"],
+                                is_diamond_free=invariants["is_diamond_free"],
+                            ))
+
+                            if math.isfinite(priority):
+                                scored_candidates.append((priority, mutant))
+                        except Exception:
+                            continue
+
+                if not scored_candidates:
+                    break
+
+                # Garder les beam_width meilleurs graphes (plus faible priority_score)
+                scored_candidates.sort(key=lambda x: x[0])
+                beam = [cand for _, cand in scored_candidates[:self.beam_width]]
+
+        except Exception:
+            add_counters(0, local_mutations)
+            return None
+
+        add_counters(0, local_mutations)
         return best_score_found

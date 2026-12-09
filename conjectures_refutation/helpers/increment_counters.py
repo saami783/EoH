@@ -22,3 +22,12 @@ def increment_counter_graph_generation():
 def increment_counter_mutations():
     _increment("total_graphs_muted")
 
+
+def add_counters(graphs_generated: int, graphs_muted: int):
+    if graphs_generated == 0 and graphs_muted == 0:
+        return
+    with lock.acquire(timeout=10):
+        data = json.loads(JSON_FILE.read_text(encoding="utf-8"))
+        data["total_graphs_generated"] = data.get("total_graphs_generated", 0) + graphs_generated
+        data["total_graphs_muted"] = data.get("total_graphs_muted", 0) + graphs_muted
+        JSON_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")

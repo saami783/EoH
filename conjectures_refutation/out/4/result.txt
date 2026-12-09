@@ -1,0 +1,23 @@
+=== RESULTS ===
+===========================
+
+Has counterexample: True
+Counterexample g6: KhC?GY??g@_F
+Size of counter example: 12
+Min order: 5
+Max order: 8
+Total mutations: 5655
+Total mutations of counterexample: 3
+Score: -0.014699688864129735
+Total graphs generated: 272
+Time: 951.4768853329879
+Total api requests: 107
+Seed: 42
+Subclass: connected
+Cpus: 14
+Score function path: in/connexes/conjecture_1
+Score function name: conjecture_1
+Approx: False
+Time limit: 60.0
+X value: N/A
+Y value: N/A

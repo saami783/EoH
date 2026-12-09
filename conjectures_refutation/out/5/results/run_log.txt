@@ -1,0 +1,37 @@
+[2026-11-02 07:20:41] LLM: local @ http://192.168.1.45:8000/api/chat/ollama
+[2026-11-02 07:20:43] LLM connection verified.
+[2026-11-02 07:20:43] ======================================================
+[2026-11-02 07:20:43]   EoH
+[2026-11-02 07:20:43]   LLM      : None @ None
+[2026-11-02 07:20:43]   EC       : gen=20  pop=10  ops=[e1 e2 m1 m2 m3]
+[2026-11-02 07:20:43]   Sampling : init=20 (2×pop)  evo_budget=200
+[2026-11-02 07:20:43]   Pipeline : samplers=4  evaluators=4 (async)
+[2026-11-02 07:20:43]   Timeout  : llm=300s  eval=30s
+[2026-11-02 07:20:43] ======================================================
+[2026-11-02 07:20:43] 
+[Init]  (20 samples → pop=10)  samplers=4  evaluators=4
+[2026-11-02 07:21:22]   #1    [i1]  0.00241           best=0.00241  *
+[2026-11-02 07:21:25]   #2    [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:21:29]   #3    [i1]  0.30982           best=0.00241
+[2026-11-02 07:21:34]   #4    [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:22:07]   #5    [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:22:15]   #6    [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:22:26]   #7    [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:22:35]   #8    [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:22:45]   #9    [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:22:53]   #10   [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:23:04]   #11   [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:23:05]   #12   [i1]  None (generation failed)  best=0.00241
+[2026-11-02 07:23:14]   #13   [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:23:24]   #14   [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:23:34]   #15   [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:23:44]   #16   [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:23:53]   #17   [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:24:02]   #18   [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:24:12]   #19   [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:24:24]   #20   [i1]  None (evaluation failed)  best=0.00241
+[2026-11-02 07:24:24]   Init done: 2/20 evaluated  pop=2  best=0.00241  elapsed=3.7m
+[2026-11-02 07:24:24] 
+[Evolve]  budget=200 samples  samplers=4  evaluators=4
+[2026-11-02 07:24:43]   #21   [m1]  0.30982           best=0.00241
+[2026-11-02 07:24:56]   #22   [e2]  -0.00959          best=-0.00959  *

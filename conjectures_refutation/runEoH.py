@@ -184,13 +184,15 @@ def main():
     if args.llm == "ollama":
         llm = LLMConfig(
             use_local=True,
-            local_url=os.environ.get("EOH_OLLAMA_URL", "http://192.168.1.XX:8000/api/chat/ollama"),
+            local_url=os.environ.get("EOH_OLLAMA_URL", "http://192.168.1.45:8000/api/chat/ollama"),
+            # local_url=os.environ.get("EOH_OLLAMA_URL", "http://172.20.204.44:8000/api/chat/ollama"),
+            # local_url=os.environ.get("EOH_OLLAMA_URL", "http://127.0.0.1:8000/api/chat/ollama"),
             timeout=300,
         )
     elif args.llm == "codex":
         llm = LLMConfig(
             use_local=True,
-            local_url=os.environ.get("EOH_CODEX_URL", "http://192.168.1.XX:8000/api/chat/codex"),
+            local_url=os.environ.get("EOH_CODEX_URL", "http://192.168.1.45:8000/api/chat/codex"),
             timeout=600,
         )
     else:
@@ -204,7 +206,7 @@ def main():
     eoh = EoH(
         llm=llm,
         problem=task,
-        num_samplers=4,
+        num_samplers=2,
         num_evaluators=4,
         pop_size=10,
         n_pop=20,
