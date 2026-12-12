@@ -3,6 +3,7 @@ import sys
 import os
 import math
 import traceback
+import warnings
 import importlib
 import importlib.util
 from typing import Any
@@ -21,6 +22,41 @@ from helpers.results import build_result
 import helpers.invariants as invariants_method
 from helpers.graph_generation import build_beam
 from helpers.increment_counters import add_counters
+
+
+class _SeenGraphs:
+    """Index visited unlabeled graphs, using WL hashing to narrow isomorphism checks."""
+
+    def __init__(self):
+        self._buckets: dict[tuple, list[nx.Graph]] = {}
+
+    @staticmethod
+    def _key(graph: nx.Graph) -> tuple:
+        degree_sequence = tuple(sorted(degree for _, degree in graph.degree()))
+        if graph.number_of_nodes() == 0:
+            wl_hash = "empty"
+        else:
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message="The hashes produced for graphs without node or edge attributes changed in v3.5.*",
+                    category=UserWarning,
+                )
+                wl_hash = nx.weisfeiler_lehman_graph_hash(graph)
+        return (
+            graph.number_of_nodes(),
+            graph.number_of_edges(),
+            degree_sequence,
+            wl_hash,
+        )
+
+    def add_if_new(self, graph: nx.Graph) -> bool:
+        """Store graph and return False when an isomorphic graph was seen before."""
+        bucket = self._buckets.setdefault(self._key(graph), [])
+        if any(nx.is_isomorphic(graph, known) for known in bucket):
+            return False
+        bucket.append(graph.copy())
+        return True
 
 
 class ConjectureRefutation(BaseProblem):
@@ -205,13 +241,13 @@ def priority_score(
 
         local_mutations = 0
         best_score_found = float('inf')
-        seen_g6 = set()
+        seen_graphs = _SeenGraphs()
+        beam = [graph for graph in beam if seen_graphs.add_if_new(graph)]
 
         try:
             # Évaluer les graphes initiaux du beam
             for G in beam:
                 g6_str = nx.to_graph6_bytes(G, header=False).decode('ascii').strip()
-                seen_g6.add(g6_str)
                 score = self.calculate_conjecture_score(G)
                 if score < 0:
                     if self.used_counterexamples_db and check_if_counterexample_exists(g6_str):
@@ -233,74 +269,76 @@ def priority_score(
                 scored_candidates = []
 
                 for G in beam:
-                    for mutation_func in mutations.MUTATION_REGISTRY.values():
+                    for mutation_variants in mutations.MUTATION_VARIANT_REGISTRY.values():
                         try:
-                            mutant = mutation_func(G.copy())
-                            if mutant is None or mutant.number_of_nodes() == 0:
-                                continue
-                            if not self._check_graph_structure(mutant, self.subclass):
-                                continue
+                            for mutant in mutation_variants(G):
+                                try:
+                                    if not seen_graphs.add_if_new(mutant):
+                                        continue
+                                    if mutant.number_of_nodes() == 0:
+                                        continue
+                                    if not self._check_graph_structure(mutant, self.subclass):
+                                        continue
 
-                            mutant_g6 = nx.to_graph6_bytes(mutant, header=False).decode('ascii').strip()
-                            if mutant_g6 in seen_g6:
-                                continue
-                            seen_g6.add(mutant_g6)
-                            local_mutations += 1
+                                    local_mutations += 1
+                                    mutant_g6 = nx.to_graph6_bytes(mutant, header=False).decode('ascii').strip()
 
-                            # calculer le score de la conjecture sur le mutant
-                            mutant_conj_score = self.calculate_conjecture_score(mutant)
+                                    # calculer le score de la conjecture sur le mutant
+                                    mutant_conj_score = self.calculate_conjecture_score(mutant)
 
-                            if mutant_conj_score < 0:
-                                if self.used_counterexamples_db and check_if_counterexample_exists(mutant_g6):
-                                    mutant_conj_score = 1e-5
-                                else:
-                                    if self.used_counterexamples_db:
-                                        insert_counterexample(mutant_g6)
-                                    add_counters(0, local_mutations)
-                                    build_result(
-                                        counterexample_g6=mutant_g6,
-                                        size_of_counter_example=mutant.number_of_nodes(),
-                                        total_mutations_of_counterexample=local_mutations,
-                                        score=mutant_conj_score,
-                                    )
-                                    return mutant_conj_score
+                                    if mutant_conj_score < 0:
+                                        if self.used_counterexamples_db and check_if_counterexample_exists(mutant_g6):
+                                            mutant_conj_score = 1e-5
+                                        else:
+                                            if self.used_counterexamples_db:
+                                                insert_counterexample(mutant_g6)
+                                            add_counters(0, local_mutations)
+                                            build_result(
+                                                counterexample_g6=mutant_g6,
+                                                size_of_counter_example=mutant.number_of_nodes(),
+                                                total_mutations_of_counterexample=local_mutations,
+                                                score=mutant_conj_score,
+                                            )
+                                            return mutant_conj_score
 
-                            if mutant_conj_score < best_score_found:
-                                best_score_found = mutant_conj_score
+                                    if mutant_conj_score < best_score_found:
+                                        best_score_found = mutant_conj_score
 
-                            # calculer les invariants et la priorité du mutant
-                            invariants = self._compute_invariants(mutant)
-                            priority = float(callable_func(
-                                conjecture_score=mutant_conj_score,
-                                order=invariants["order"],
-                                size=invariants["size"],
-                                max_degree=invariants["max_degree"],
-                                min_degree=invariants["min_degree"],
-                                avg_degree=invariants["avg_degree"],
-                                diameter=invariants["diameter"],
-                                density=invariants["density"],
-                                radius=invariants["radius"],
-                                connectivity=invariants["connectivity"],
-                                is_connected=invariants["is_connected"],
-                                is_complete=invariants["is_complete"],
-                                is_tree=invariants["is_tree"],
-                                is_path=invariants["is_path"],
-                                is_star=invariants["is_star"],
-                                is_planar=invariants["is_planar"],
-                                is_chordal=invariants["is_chordal"],
-                                is_bipartite=invariants["is_bipartite"],
-                                is_triangle_free=invariants["is_triangle_free"],
-                                is_eulerian=invariants["is_eulerian"],
-                                is_hamiltonian=invariants["is_hamiltonian"],
-                                is_regular=invariants["is_regular"],
-                                is_claw_free=invariants["is_claw_free"],
-                                is_bull_free=invariants["is_bull_free"],
-                                is_paw_free=invariants["is_paw_free"],
-                                is_diamond_free=invariants["is_diamond_free"],
-                            ))
+                                    # calculer les invariants et la priorité du mutant
+                                    invariants = self._compute_invariants(mutant)
+                                    priority = float(callable_func(
+                                        conjecture_score=mutant_conj_score,
+                                        order=invariants["order"],
+                                        size=invariants["size"],
+                                        max_degree=invariants["max_degree"],
+                                        min_degree=invariants["min_degree"],
+                                        avg_degree=invariants["avg_degree"],
+                                        diameter=invariants["diameter"],
+                                        density=invariants["density"],
+                                        radius=invariants["radius"],
+                                        connectivity=invariants["connectivity"],
+                                        is_connected=invariants["is_connected"],
+                                        is_complete=invariants["is_complete"],
+                                        is_tree=invariants["is_tree"],
+                                        is_path=invariants["is_path"],
+                                        is_star=invariants["is_star"],
+                                        is_planar=invariants["is_planar"],
+                                        is_chordal=invariants["is_chordal"],
+                                        is_bipartite=invariants["is_bipartite"],
+                                        is_triangle_free=invariants["is_triangle_free"],
+                                        is_eulerian=invariants["is_eulerian"],
+                                        is_hamiltonian=invariants["is_hamiltonian"],
+                                        is_regular=invariants["is_regular"],
+                                        is_claw_free=invariants["is_claw_free"],
+                                        is_bull_free=invariants["is_bull_free"],
+                                        is_paw_free=invariants["is_paw_free"],
+                                        is_diamond_free=invariants["is_diamond_free"],
+                                    ))
 
-                            if math.isfinite(priority):
-                                scored_candidates.append((priority, mutant))
+                                    if math.isfinite(priority):
+                                        scored_candidates.append((priority, mutant))
+                                except Exception:
+                                    continue
                         except Exception:
                             continue
 
