@@ -5,6 +5,7 @@
 #           Using Large Language Model, Forty-first International Conference on Machine Learning
 #           (ICML), 2024.
 
+import math
 import warnings
 from dataclasses import dataclass, field
 
@@ -45,8 +46,12 @@ class EoHConfig:
     use_continue: bool = False
     continue_path: str = "./results/pops/population_generation_0.json"
     continue_id: int = 0
+    max_runtime_seconds: float | None = None
 
     def __post_init__(self):
+        if self.max_runtime_seconds is not None:
+            if not math.isfinite(self.max_runtime_seconds) or self.max_runtime_seconds <= 0:
+                raise ValueError("max_runtime_seconds must be a finite value greater than zero")
         if self.operator_weights is None:
             self.operator_weights = [1.0] * len(self.operators)
         if len(self.operator_weights) != len(self.operators):

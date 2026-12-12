@@ -6,11 +6,14 @@ import traceback
 import importlib
 import importlib.util
 from typing import Any
+
+PROBLEM_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(PROBLEM_DIR)
+sys.path.insert(0, os.path.join(PROJECT_ROOT, 'eoh', 'src'))
+sys.path.insert(0, PROBLEM_DIR)
+
 import networkx as nx
 from eoh import BaseProblem
-
-sys.path.insert(0, os.path.dirname(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'eoh', 'src'))
 
 import helpers.mutations as mutations
 from helpers.database import check_if_counterexample_exists, insert_counterexample
@@ -191,6 +194,10 @@ def priority_score(
             self._loaded_conjecture_fn = self._load_conjecture_function()
         return float(self._loaded_conjecture_fn(G))
 
+    def should_stop(self, fitness: float | None) -> bool:
+        """Stop EoH once the evaluated heuristic finds a counterexample."""
+        return fitness is not None and fitness < 0
+
     def evaluate_program(self, program_str: str, callable_func) -> float | None:
         beam = build_beam(self.min_order, self.max_order, self.subclass)
         if not beam:
@@ -206,6 +213,19 @@ def priority_score(
                 g6_str = nx.to_graph6_bytes(G, header=False).decode('ascii').strip()
                 seen_g6.add(g6_str)
                 score = self.calculate_conjecture_score(G)
+                if score < 0:
+                    if self.used_counterexamples_db and check_if_counterexample_exists(g6_str):
+                        score = 1e-5
+                    else:
+                        if self.used_counterexamples_db:
+                            insert_counterexample(g6_str)
+                        build_result(
+                            counterexample_g6=g6_str,
+                            size_of_counter_example=G.number_of_nodes(),
+                            total_mutations_of_counterexample=0,
+                            score=score,
+                        )
+                        return score
                 if score < best_score_found:
                     best_score_found = score
 
@@ -227,7 +247,7 @@ def priority_score(
                             seen_g6.add(mutant_g6)
                             local_mutations += 1
 
-                            # 1. Calculer le VRAI score de la conjecture sur le mutant
+                            # calculer le score de la conjecture sur le mutant
                             mutant_conj_score = self.calculate_conjecture_score(mutant)
 
                             if mutant_conj_score < 0:
@@ -248,7 +268,7 @@ def priority_score(
                             if mutant_conj_score < best_score_found:
                                 best_score_found = mutant_conj_score
 
-                            # 2. Calculer les invariants et la priorité du mutant
+                            # calculer les invariants et la priorité du mutant
                             invariants = self._compute_invariants(mutant)
                             priority = float(callable_func(
                                 conjecture_score=mutant_conj_score,
@@ -287,7 +307,7 @@ def priority_score(
                 if not scored_candidates:
                     break
 
-                # Garder les beam_width meilleurs graphes (plus faible priority_score)
+                # garder les beam_width meilleurs graphes (plus faible priority_score)
                 scored_candidates.sort(key=lambda x: x[0])
                 beam = [cand for _, cand in scored_candidates[:self.beam_width]]
 

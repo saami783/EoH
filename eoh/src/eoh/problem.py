@@ -112,6 +112,14 @@ class BaseProblem(ABC):
             logger.debug("  [eval] %s: %s", type(e).__name__, e, exc_info=True)
             return None
 
+    def should_stop(self, fitness: float | None) -> bool:
+        """Return whether a fitness value satisfies this problem's stop condition.
+
+        Problems can override this to stop EoH cleanly when a target is reached.
+        The default keeps the evolutionary run independent of the fitness sign.
+        """
+        return False
+
     @abstractmethod
     def evaluate_program(self, program_str: str, callable_func) -> float | None:
         """Evaluate a generated algorithm.

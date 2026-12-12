@@ -40,6 +40,9 @@ class EoH:
         max_sample_nums Total evolution-sample budget (counts attempts, matching
                         the classic n_pop * pop_size generational run, which is
                         the default when unset).
+        max_runtime_seconds Optional wall-clock limit for the full run. EoH stops
+                        scheduling new samples at the limit and drains work already
+                        in progress before flushing its results.
         n_processes     Optional legacy shortcut: when given, sets both
                         num_samplers and num_evaluators (unless those are set
                         explicitly). Prefer the two explicit knobs above.
@@ -69,6 +72,7 @@ class EoH:
         use_continue: bool = False,
         continue_path: str = "./results/pops/population_generation_0.json",
         continue_id: int = 0,
+        max_runtime_seconds: float | None = None,
     ):
         # num_samplers / num_evaluators are the direct concurrency controls for
         # EoH — they are NOT read from the problem or the LLM config. -1 → all
@@ -114,6 +118,7 @@ class EoH:
             use_continue=use_continue,
             continue_path=continue_path,
             continue_id=continue_id,
+            max_runtime_seconds=max_runtime_seconds,
         )
         create_folders(config.output_dir)
         self._config = config

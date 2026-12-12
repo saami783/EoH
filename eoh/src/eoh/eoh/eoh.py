@@ -13,7 +13,7 @@ import random
 import logging
 import threading
 import multiprocessing
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 
 import numpy as np
 
@@ -63,6 +63,7 @@ class EOH:
         self.num_samplers = max(1, int(config.num_samplers))
         self.num_evaluators = max(1, int(config.num_evaluators))
         self.max_sample_nums = config.max_sample_nums
+        self.max_runtime_seconds = getattr(config, "max_runtime_seconds", None)
 
         self._sample_count = 0
         self._best_obj = None
@@ -72,6 +73,10 @@ class EOH:
         # Guards shared state mutated by sampler threads: the population,
         # sample counters, the buffer flushed to disk, and checkpoint cadence.
         self._lock = threading.Lock()
+        self._stop_lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._stop_reason = None
+        self._deadline = None
         self._eval_executor = None
         self._evo_reserved = 0      # evolution-sample slots claimed (budget gate)
         self._evo_registered = 0    # evolution samples completed (checkpoint cadence)
@@ -106,9 +111,35 @@ class EOH:
             f"  Sampling : init={init_n} (2×pop)  evo_budget={budget}",
             f"  Pipeline : samplers={self.num_samplers}  evaluators={self.num_evaluators} (async)",
             f"  Timeout  : llm={llm.timeout}s  eval={self.problem.timeout}s",
+            f"  Time limit: {self.max_runtime_seconds}s" if self.max_runtime_seconds is not None else "  Time limit: none",
             "=" * 54,
         ]:
             self._logger.info(line)
+
+    def request_stop(self, reason: str = "stop requested") -> bool:
+        """Stop scheduling new samples and drain work already in progress."""
+        with self._stop_lock:
+            if self._stop_event.is_set():
+                return False
+            self._stop_reason = reason
+            self._stop_event.set()
+        self._logger.info("  [Stop] %s; draining in-flight work.", reason)
+        return True
+
+    def _stop_requested(self) -> bool:
+        if self._deadline is not None and time.monotonic() >= self._deadline:
+            self.request_stop("time limit reached")
+        return self._stop_event.is_set()
+
+    def _check_problem_stop_condition(self, fitness) -> None:
+        should_stop = getattr(self.problem, "should_stop", None)
+        if not callable(should_stop):
+            return
+        try:
+            if should_stop(fitness):
+                self.request_stop("problem stop condition reached")
+        except Exception as e:
+            self._logger.warning("Problem stop condition failed: %s: %s", type(e).__name__, e)
 
     # ── per-sample record ─────────────────────────────────────────────────────
 
@@ -163,12 +194,6 @@ class EOH:
 
         self._write_sample(op, offspring, is_new_best)
 
-        # arrêt du programme dès qu'un contre exemple est trouvé
-        if obj is not None and obj < 0:
-            self._logger.info("  [Stop] Counterexample found (objective < 0). Terminating execution.")
-            import signal
-            os.kill(os.getppid(), signal.SIGINT)
-
         return is_new_best
 
     def _write_sample(self, op: str, offspring, is_new_best: bool):
@@ -209,6 +234,16 @@ class EOH:
     def run(self):
         self._log_header(self.config)
         t0 = time.time()
+        timer = None
+        if self.max_runtime_seconds is not None:
+            self._deadline = time.monotonic() + self.max_runtime_seconds
+            timer = threading.Timer(
+                self.max_runtime_seconds,
+                self.request_stop,
+                kwargs={"reason": "time limit reached"},
+            )
+            timer.daemon = True
+            timer.start()
 
         # One shared evaluation pool feeds both initialisation and evolution.
         # Each task runs in an isolated hard-timeout subprocess, so the pool
@@ -220,6 +255,8 @@ class EOH:
             population, n_start = self._init_population(t0)
             population = self._run_evolution(population, n_start, t0)
         finally:
+            if timer is not None:
+                timer.cancel()
             self._eval_executor.shutdown(wait=True)
             self._flush_samples()
 
@@ -227,6 +264,8 @@ class EOH:
         best = population[0]['objective'] if population else 'N/A'
         self._logger.info(f"{'='*54}")
         self._logger.info(f"  Evolution finished.  best={best}  samples={self._sample_count}  time={elapsed:.1f}m")
+        if self._stop_reason:
+            self._logger.info(f"  Stop reason: {self._stop_reason}")
         self._logger.info(f"{'='*54}\n")
 
     # ── async pipeline ─────────────────────────────────────────────────────────
@@ -243,6 +282,9 @@ class EOH:
         num_samplers >= num_evaluators to keep the evaluation pool busy.
         Returns an offspring dict (objective may be None), or None on failure.
         """
+        if self._stop_requested():
+            return None
+
         try:
             _parents, code, algorithm = self.evolution.generate_code(population_snapshot, operator)
         except Exception as e:
@@ -250,6 +292,13 @@ class EOH:
             return None
         if code is None:
             return None
+        if self._stop_requested():
+            return {
+                'algorithm': algorithm,
+                'code': code,
+                'objective': None,
+                'other_inf': None,
+            }
 
         try:
             fitness = self._eval_executor.submit(
@@ -258,6 +307,8 @@ class EOH:
         except Exception as e:
             logger.debug("  [eval] submit failed: %s: %s", type(e).__name__, e)
             fitness = None
+
+        self._check_problem_stop_condition(fitness)
 
         return {
             'algorithm': algorithm,
@@ -279,8 +330,10 @@ class EOH:
         all threads share the same (mutating, lock-protected) reference.
         """
         while True:
+            if self._stop_requested():
+                return
             with self._lock:
-                if self._evo_reserved >= target:
+                if self._stop_event.is_set() or self._evo_reserved >= target:
                     return
                 self._evo_reserved += 1
                 snapshot = list(population_ref[0])
@@ -324,7 +377,7 @@ class EOH:
         self._evo_reserved = 0
         self._evo_registered = 0
 
-        if target <= 0 or not population:
+        if self._stop_requested() or target <= 0 or not population:
             return population
 
         self._logger.info(
@@ -436,18 +489,36 @@ class EOH:
         ) as init_pool:
             futures = [init_pool.submit(self._build_offspring, [], 'i1') for _ in range(n_init)]
             for fut in as_completed(futures):
+                if fut.cancelled():
+                    continue
                 try:
                     ind = fut.result()
+                except CancelledError:
+                    continue
                 except Exception as e:
                     logger.warning("  [init] sample failed: %s: %s", type(e).__name__, e)
                     ind = None
+
+                if self._stop_event.is_set() and ind is None:
+                    for pending in futures:
+                        if pending is not fut:
+                            pending.cancel()
+                    continue
+
                 with self._lock:
                     self._record('i1', ind)
                 if ind and ind['objective'] is not None:
                     raw_population.append(ind)
+                if self._stop_event.is_set():
+                    for pending in futures:
+                        if pending is not fut:
+                            pending.cancel()
 
         population = population_management(raw_population, self.pop_size)
         if not population:
+            if self._stop_event.is_set():
+                self._logger.info("  Initialization stopped before a valid individual was available.")
+                return [], 0
             raise RuntimeError(
                 "Initial population is empty. Check LLM connectivity, API credentials, "
                 "and that evaluate_program() returns a valid float."
