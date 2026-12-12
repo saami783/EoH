@@ -19,6 +19,7 @@ import argparse
 
 from helpers.database import create_db
 from helpers.subclass import subclass_function
+from helpers.ollama_LLM import configure_ollama_llm
 
 _DEFAULT_MUTATION_NAMES_FALLBACK: Tuple[str, ...] = (
     "add_edge",
@@ -182,12 +183,10 @@ def main():
     )
 
     if args.llm == "ollama":
-        llm = LLMConfig(
-            use_local=True,
-            local_url=os.environ.get("EOH_OLLAMA_URL", "http://192.168.1.45:8000/api/chat/ollama"),
-            # local_url=os.environ.get("EOH_OLLAMA_URL", "http://172.20.204.44:8000/api/chat/ollama"),
-            # local_url=os.environ.get("EOH_OLLAMA_URL", "http://127.0.0.1:8000/api/chat/ollama"),
-            timeout=300,
+        llm = configure_ollama_llm(
+            host="http://192.168.1.45:11434",
+            model="qwen4-35b:ud-q4_k_m",
+            timeout=180,
         )
     elif args.llm == "codex":
         llm = LLMConfig(
