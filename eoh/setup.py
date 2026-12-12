@@ -13,5 +13,8 @@ setup(
         "joblib",
         "requests"
     ],
+    extras_require={
+        "ollama": ["ollama"],
+    },
     test_suite="tests"
 )

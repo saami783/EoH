@@ -17,6 +17,8 @@ class LLMConfig:
     use_local: bool = False
     local_url: str = None
     timeout: int = 180
+    local_interface_cls: type | None = None
+    local_interface_kwargs: dict = field(default_factory=dict)
 
 
 @dataclass

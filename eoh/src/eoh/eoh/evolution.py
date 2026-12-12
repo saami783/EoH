@@ -149,6 +149,8 @@ class Evolution:
             config.llm.use_local,
             config.llm.local_url,
             timeout=config.llm.timeout,
+            local_interface_cls=config.llm.local_interface_cls,
+            local_interface_kwargs=config.llm.local_interface_kwargs,
         )
 
     # ── prompt builders ───────────────────────────────────────────────────────

@@ -14,11 +14,28 @@ logger = logging.getLogger('eoh')
 
 
 class InterfaceLLM:
-    def __init__(self, api_endpoint, api_key, model, use_local, local_url, timeout=60):
+    def __init__(
+        self,
+        api_endpoint,
+        api_key,
+        model,
+        use_local,
+        local_url,
+        timeout=60,
+        local_interface_cls=None,
+        local_interface_kwargs=None,
+    ):
         if use_local:
             if not local_url:
                 raise ValueError("local_url must be set when use_local=True")
-            self.llm = InterfaceLocalLLM(local_url, timeout=timeout)
+            interface_cls = local_interface_cls or InterfaceLocalLLM
+            if not isinstance(interface_cls, type) or not issubclass(interface_cls, InterfaceLocalLLM):
+                raise TypeError("local_interface_cls must be a subclass of InterfaceLocalLLM")
+            self.llm = interface_cls(
+                local_url,
+                timeout=timeout,
+                **(local_interface_kwargs or {}),
+            )
             logger.info("LLM: local @ %s", local_url)
         else:
             if not api_key or not api_endpoint:

@@ -114,6 +114,31 @@ class EOH:
 
     _SAMPLE_BATCH = 200
 
+    # def _record(self, op: str, offspring) -> bool:
+    #     """Log one sample line, write to sample files. Returns True if new best."""
+    #     self._sample_count += 1
+    #
+    #     if offspring is None:
+    #         score_str = "None (generation failed)"
+    #         obj = None
+    #     elif offspring.get('objective') is None:
+    #         score_str = "None (evaluation failed)"
+    #         obj = None
+    #     else:
+    #         obj = offspring['objective']
+    #         score_str = str(obj)
+    #
+    #     is_new_best = obj is not None and (self._best_obj is None or obj < self._best_obj)
+    #     if is_new_best:
+    #         self._best_obj = obj
+    #
+    #     best_str = str(self._best_obj) if self._best_obj is not None else "N/A"
+    #     marker = "  *" if is_new_best else ""
+    #     self._logger.info(f"  #{self._sample_count:<4} [{op}]  {score_str:<16}  best={best_str}{marker}")
+    #
+    #     self._write_sample(op, offspring, is_new_best)
+    #     return is_new_best
+
     def _record(self, op: str, offspring) -> bool:
         """Log one sample line, write to sample files. Returns True if new best."""
         self._sample_count += 1
@@ -137,6 +162,13 @@ class EOH:
         self._logger.info(f"  #{self._sample_count:<4} [{op}]  {score_str:<16}  best={best_str}{marker}")
 
         self._write_sample(op, offspring, is_new_best)
+
+        # arrêt du programme dès qu'un contre exemple est trouvé
+        if obj is not None and obj < 0:
+            self._logger.info("  [Stop] Counterexample found (objective < 0). Terminating execution.")
+            import signal
+            os.kill(os.getppid(), signal.SIGINT)
+
         return is_new_best
 
     def _write_sample(self, op: str, offspring, is_new_best: bool):
